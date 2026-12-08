@@ -47,7 +47,10 @@ mod kubernetes_logs {
 
     use vector_lib::{
         NamedInternalEvent, counter,
-        internal_event::{CounterName, InternalEvent, error_stage, error_type},
+        internal_event::{
+            ComponentEventsDropped, CounterName, InternalEvent, UNINTENTIONAL, emit, error_stage,
+            error_type,
+        },
     };
 
     fn truncate_string_at(s: &str, maxlen: usize) -> Cow<'_, str> {
@@ -88,6 +91,10 @@ mod kubernetes_logs {
                 "stage" => error_stage::PROCESSING,
             )
             .increment(1);
+            emit(ComponentEventsDropped::<UNINTENTIONAL> {
+                count: 1,
+                reason: "Pattern failed to match.",
+            });
         }
     }
 
@@ -120,6 +127,27 @@ mod kubernetes_logs {
 
     #[cfg(test)]
     mod test {
+        use serial_test::serial;
+        use vector_lib::{event::MetricValue, internal_event::InternalEvent, metrics::Controller};
+
+        #[test]
+        #[serial]
+        fn match_error_counts_unintentional_discard() {
+            vector_lib::metrics::init_test();
+            super::ParserMatchError { value: b"invalid CRI line" }.emit();
+            let metrics = Controller::get().expect("metrics controller initialized").capture_metrics();
+            assert!(metrics.iter().any(|metric| {
+                metric.name() == "component_discarded_events_total"
+                    && metric.tags().is_some_and(|tags| tags.get("intentional") == Some("false"))
+                    && matches!(metric.value(), MetricValue::Counter { value } if *value == 1.0)
+            }));
+            assert!(metrics.iter().any(|metric| {
+                metric.name() == "component_errors_total"
+                    && metric.tags().is_some_and(|tags| tags.get("error_code") == Some("no_match_found"))
+                    && matches!(metric.value(), MetricValue::Counter { value } if *value == 1.0)
+            }));
+        }
+
         #[test]
         fn truncate_utf8() {
             let message = "Hello 😁 this is test.";
