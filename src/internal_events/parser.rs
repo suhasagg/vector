@@ -47,7 +47,10 @@ mod kubernetes_logs {
 
     use vector_lib::{
         NamedInternalEvent, counter,
-        internal_event::{CounterName, InternalEvent, error_stage, error_type},
+        internal_event::{
+            ComponentEventsDropped, CounterName, InternalEvent, UNINTENTIONAL, emit, error_stage,
+            error_type,
+        },
     };
 
     fn truncate_string_at(s: &str, maxlen: usize) -> Cow<'_, str> {
@@ -88,6 +91,10 @@ mod kubernetes_logs {
                 "stage" => error_stage::PROCESSING,
             )
             .increment(1);
+            emit(ComponentEventsDropped::<UNINTENTIONAL> {
+                count: 1,
+                reason: "Pattern failed to match.",
+            });
         }
     }
 
